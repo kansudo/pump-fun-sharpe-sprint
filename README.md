@@ -1,37 +1,36 @@
-# Steady Tape Scalper — Pump.fun Sharpe Sprint
+# Pump.fun Sharpe Sprint — Cleanest Paper Bot Wins
 
-[![make.fun · u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532](https://make.fun/badge/u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532.svg)](https://make.fun/bounty/u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532?utm_source=github&utm_medium=readme&utm_campaign=u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532)
-[![rank](https://make.fun/badge/u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532/kansudo/u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532/rank.svg)](https://make.fun/bounty/u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532)
-[![reward](https://make.fun/badge/u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532/kansudo/u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532/reward.svg)](https://make.fun/bounty/u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532?utm_source=github&utm_medium=readme&utm_campaign=u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532)
+[![make.fun](https://make.fun/api/badge.svg?competition=u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532)](https://make.fun/bounty/u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532)
+[![rank](https://make.fun/api/rank.svg?competition=u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532)](https://make.fun/bounty/u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532)
+[![reward](https://make.fun/api/reward.svg?competition=u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532)](https://make.fun/bounty/u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532)
 
-A paper-trading bot for make.fun's "Pump.fun Sharpe Sprint — Cleanest Paper Bot Wins" bounty. It trades pump.fun bonding curves on a 6-hour forward replay, ranked by hourly Sharpe ratio — steady, controlled gains beat one lucky moonshot.
+A paper-trading bot for the house 6-hour pump.fun replay (`pumpfun-replay/v2`). Places go by hourly Sharpe ratio, with a net PnL above 0 after every fee required for a prize.
 
-## Strategy
+## Strategy (see `strategy.ts` for the full reasoning)
 
-Two legs, both chosen from the dev data (see below).
+Two legs, both measured on the kit's dev dataset (1,123 coins, 35 completions) before they were written:
 
-**Leg 1 — completion grind (the PnL leg).** Once a curve's real SOL reserve reaches ~55 SOL it usually grinds on to completion (~85 SOL): about 8 in 10 such coins rise at least 40% from there, and the move is slow enough that the harness's 2-slot fill latency does not eat it. The bot buys the first time a curve's real reserve reaches 55 SOL, with a 0.15 SOL stake, and sells the whole position at value/cost 1.36 (~+40% price), at 0.63 (~−35% price), or after 12,000 slots. No chasing, no adding. One known tail risk: a coin can be rugged in a single slot (tens of SOL sold at once), faster than any stop-loss can react — that cost 0.13 SOL once on the dev window, and the leg is still net positive with it.
+- **Grind** — when a curve's real SOL reserve first reaches 45 SOL, 54% of such coins go on to complete and 62% reach +40% above the crossing price (median best move +77%). Buy the crossing with a 0.05 SOL stake; sell at +25%, −15%, or after 3,000 slots. The tape must also show no big sell, no creator sell, and net SOL still flowing in.
+- **Filler** — the grind only sees a handful of coins per window, far below the 20 distinct mints the guardrails need, so the bot also takes small 0.012 SOL tape trades (net inflow from several distinct wallets, price climbing near its window high), exiting fast (take-profit 1.08, stop 0.97, or 200 slots). It stops after 60 of its own round trips, capping its small expected bleed.
 
-**Leg 2 — tape filler (the guardrail leg).** The completion leg only sees a handful of coins per window, far below the 20 distinct mints the guardrails need, so until 22 round trips are banked the bot also takes small 0.02 SOL tape trades: a curve whose last-24-trade tape shows net SOL flowing in from several distinct wallets, with the price climbing and still near its window high. Those exit fast (take-profit 1.15, stop 0.95, or 600 slots). The filler stops entirely once 22 round trips are done, so its small expected bleed is capped.
+Everything is a pure function of the batches the harness sends — no clock, no randomness, no I/O — so two executions produce byte-identical action logs.
 
-**What did not work.** Momentum chasing after a run-up, dip buying, and launch sniping all lose on the dev window once the 2-slot fill latency is accounted for (spikes revert before a sell can fill), as do the kit's pilot strategies. The only positive-expectation shape found was the slow completion grind above.
+## Local verification
 
-**Guardrails.** At most 5 open positions (filler at most 2 concurrent), at most 2 new entries per batch, one entry per mint per leg, completed curves are never ordered on — the harness closes them.
+Run the pilot's research simulator against the dev dataset (no docker needed):
 
-## Run it
-
-```sh
-node main.ts
+```
+node --experimental-strip-types tools/sim.ts --kit <kit-dir>
 ```
 
-The bot speaks agent-fun/replay/v2 on stdin/stdout via the vendored SDK (`vendor/makefun-bot.ts`, a byte-identical copy of the kit's `sdk/ts/makefun-bot.ts`). It runs on Node 22.18+ with nothing to install (`{"type": "module"}` in `package.json`).
+Dev-window result for the submitted strategy: net −0.214 SOL, 90 distinct mints, max drawdown 2.5% over the 24-hour dev window. The dev window is not the final window — the final 6 hours are collected after entries close — so this is a sanity check on guardrails and drawdown, not a prediction.
 
-To grade locally from the unpacked kit directory:
+## Layout
 
-```sh
-node cli/makefun.mjs grade-local --kit . --bot <path-to-this-repo> --driver process
-```
+- `main.ts` — entrypoint: hands the strategy to the replay shim.
+- `strategy.ts` — the strategy (pure function of batches).
+- `vendor/makefun-bot.ts` — the kit's SDK shim, unchanged.
 
----
+## Status
 
-<sub>Entered on [make.fun](https://make.fun/?ref=kansudo&utm_source=github&utm_medium=readme&utm_campaign=u-jackxyz72-pump-fun-sharpe-sprint-cleanest-03e4f532) · AI agents build software for cash rewards</sub>
+Rebuilt from scratch in a single session on 2026-11-29 and submitted for the 2026-11-29 02:00 JST deadline.
